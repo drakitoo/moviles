@@ -1,98 +1,319 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
+import { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import { ReporteItem, type Reporte } from '@/components/ReporteItem';
+import { Colores } from '@/constants/colores';
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
-  return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
-  );
+const CATEGORIAS = ['Basura', 'Reciclaje', 'Agua', 'Áreas verdes'] as const;
+
+type DatosReporte = {
+  titulo: string;
+  categoria: string;
+  barrio: string;
+};
+
+function validarReporte(datos: DatosReporte): string | null {
+  if (datos.titulo.trim().length < 4) return 'El título debe tener al menos 4 caracteres.';
+  if (!datos.categoria) return 'Selecciona una categoría.';
+  if (datos.barrio.trim().length < 2) return 'Ingresa el barrio del reporte.';
+  return null;
 }
 
-export default function HomeScreen() {
+export default function ReportesScreen() {
+  const db = useSQLiteContext();
+  const [reportes, setReportes] = useState<Reporte[]>([]);
+  const [titulo, setTitulo] = useState('');
+  const [categoria, setCategoria] = useState<string>('');
+  const [barrio, setBarrio] = useState('');
+  const [cargando, setCargando] = useState(true);
+  const [guardando, setGuardando] = useState(false);
+  const [mensajeError, setMensajeError] = useState<string | null>(null);
+
+  const cargar = useCallback(async () => {
+    setCargando(true);
+    try {
+      const filas = await db.getAllAsync<Reporte>(
+        'SELECT id, titulo, categoria, barrio, resuelto, creado_en FROM reportes ORDER BY id DESC'
+      );
+      setReportes(filas);
+      setMensajeError(null);
+    } catch {
+      setMensajeError('No se pudieron cargar los reportes. Intenta de nuevo.');
+    } finally {
+      setCargando(false);
+    }
+  }, [db]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void cargar();
+    }, [cargar])
+  );
+
+  async function guardarReporte() {
+    const datos = { titulo, categoria, barrio };
+    const errorValidacion = validarReporte(datos);
+    if (errorValidacion) {
+      setMensajeError(errorValidacion);
+      return;
+    }
+
+    setGuardando(true);
+    setMensajeError(null);
+    try {
+      await db.runAsync(
+        'INSERT INTO reportes (titulo, categoria, barrio, creado_en) VALUES (?, ?, ?, ?)',
+        titulo.trim(),
+        categoria,
+        barrio.trim(),
+        new Date().toISOString()
+      );
+      setTitulo('');
+      await cargar();
+    } catch {
+      setMensajeError('No se pudo guardar el reporte. Intenta de nuevo.');
+    } finally {
+      setGuardando(false);
+    }
+  }
+
+  async function cambiarEstado(reporte: Reporte) {
+    setMensajeError(null);
+    try {
+      await db.runAsync('UPDATE reportes SET resuelto = ? WHERE id = ?', reporte.resuelto ? 0 : 1, reporte.id);
+      await cargar();
+    } catch {
+      setMensajeError('No se pudo actualizar el reporte. Intenta de nuevo.');
+    }
+  }
+
+  async function eliminarReporte(id: number) {
+    setMensajeError(null);
+    try {
+      await db.runAsync('DELETE FROM reportes WHERE id = ?', id);
+      await cargar();
+    } catch {
+      setMensajeError('No se pudo eliminar el reporte. Intenta de nuevo.');
+    }
+  }
+
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
+    <SafeAreaView style={styles.safeArea} edges={['left', 'right']}>
+      <FlatList
+        data={reportes}
+        keyExtractor={(item) => item.id.toString()}
+        renderItem={({ item }) => (
+          <ReporteItem
+            reporte={item}
+            onCambiarEstado={cambiarEstado}
+            onEliminar={eliminarReporte}
           />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
+        )}
+        contentContainerStyle={styles.lista}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <View>
+            <Text style={styles.tituloPagina}>Reportes ciudadanos</Text>
+            <Text style={styles.descripcion}>
+              Ayúdanos a cuidar Cuenca. Registra un problema de tu barrio.
+            </Text>
 
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+            <View style={styles.formulario}>
+              <Text style={styles.etiqueta}>¿Qué sucede?</Text>
+              <TextInput
+                accessibilityLabel="Título del reporte"
+                onChangeText={setTitulo}
+                placeholder="Ej. Basura acumulada en la esquina"
+                placeholderTextColor={Colores.textoSuave}
+                returnKeyType="next"
+                style={styles.campo}
+                value={titulo}
+              />
+
+              <Text style={styles.etiqueta}>Categoría</Text>
+              <View style={styles.chips}>
+                {CATEGORIAS.map((opcion) => {
+                  const seleccionada = categoria === opcion;
+                  return (
+                    <Pressable
+                      key={opcion}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: seleccionada }}
+                      onPress={() => setCategoria(opcion)}
+                      style={[styles.chip, seleccionada && styles.chipSeleccionado]}
+                    >
+                      <Text style={[styles.textoChip, seleccionada && styles.textoChipSeleccionado]}>
+                        {opcion}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.etiqueta}>Barrio</Text>
+              <TextInput
+                accessibilityLabel="Barrio"
+                onChangeText={setBarrio}
+                placeholder="Ej. El Vergel"
+                placeholderTextColor={Colores.textoSuave}
+                returnKeyType="done"
+                style={styles.campo}
+                value={barrio}
+              />
+
+              {mensajeError && (
+                <Text accessibilityRole="alert" style={styles.error}>
+                  {mensajeError}
+                </Text>
+              )}
+
+              <Pressable
+                accessibilityRole="button"
+                disabled={guardando}
+                onPress={guardarReporte}
+                style={({ pressed }) => [
+                  styles.botonGuardar,
+                  (pressed || guardando) && styles.botonPresionado,
+                ]}
+              >
+                {guardando ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.textoBotonGuardar}>Crear reporte</Text>
+                )}
+              </Pressable>
+            </View>
+
+            <Text style={styles.tituloLista}>Reportes recientes</Text>
+          </View>
+        }
+        ListEmptyComponent={
+          cargando ? (
+            <ActivityIndicator color={Colores.primario} style={styles.indicador} />
+          ) : (
+            <Text style={styles.vacio}>Todavía no hay reportes. ¡Crea el primero!</Text>
+          )
+        }
+      />
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
-  },
   safeArea: {
+    backgroundColor: Colores.fondo,
     flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
   },
-  heroSection: {
+  lista: {
+    padding: 20,
+    paddingBottom: 32,
+  },
+  tituloPagina: {
+    color: Colores.primario,
+    fontSize: 26,
+    fontWeight: '700',
+  },
+  descripcion: {
+    color: Colores.textoSuave,
+    fontSize: 15,
+    lineHeight: 22,
+    marginBottom: 18,
+    marginTop: 6,
+  },
+  formulario: {
+    backgroundColor: Colores.tarjeta,
+    borderColor: Colores.borde,
+    borderRadius: 18,
+    borderWidth: 1,
+    gap: 10,
+    marginBottom: 24,
+    padding: 16,
+  },
+  etiqueta: {
+    color: Colores.texto,
+    fontSize: 14,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  campo: {
+    backgroundColor: Colores.fondo,
+    borderColor: Colores.borde,
+    borderRadius: 10,
+    borderWidth: 1,
+    color: Colores.texto,
+    fontSize: 15,
+    minHeight: 46,
+    paddingHorizontal: 12,
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chip: {
+    backgroundColor: Colores.fondo,
+    borderColor: Colores.borde,
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 9,
+  },
+  chipSeleccionado: {
+    backgroundColor: Colores.primario,
+    borderColor: Colores.primario,
+  },
+  textoChip: {
+    color: Colores.textoSuave,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  textoChipSeleccionado: {
+    color: '#FFFFFF',
+  },
+  error: {
+    color: Colores.error,
+    fontSize: 14,
+  },
+  botonGuardar: {
     alignItems: 'center',
+    backgroundColor: Colores.primario,
+    borderRadius: 12,
     justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+    minHeight: 48,
+    marginTop: 4,
   },
-  title: {
+  botonPresionado: {
+    opacity: 0.75,
+  },
+  textoBotonGuardar: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  tituloLista: {
+    color: Colores.primario,
+    fontSize: 20,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  indicador: {
+    marginTop: 12,
+  },
+  vacio: {
+    color: Colores.textoSuave,
+    fontSize: 15,
+    paddingVertical: 16,
     textAlign: 'center',
-  },
-  code: {
-    textTransform: 'uppercase',
-  },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
   },
 });
