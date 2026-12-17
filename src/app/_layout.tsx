@@ -1,37 +1,50 @@
-import { Tabs } from 'expo-router/js-tabs';
+import { useEffect } from 'react';
+import { Stack } from 'expo-router/stack';
 import { SQLiteProvider } from 'expo-sqlite';
-import { Text } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 
 import { Colores } from '@/constants/colores';
+import { SesionProvider, useSesion } from '@/context/SesionContext';
 import { migrarBaseDeDatos } from '@/db/database';
+import { configurarNotificaciones } from '@/nativo/notificaciones';
+
+function NavegacionRaiz() {
+  const { usuario, cargando } = useSesion();
+
+  if (cargando) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: Colores.primario }}>
+        <ActivityIndicator size="large" color={Colores.acento} />
+      </View>
+    );
+  }
+
+  return (
+    <Stack screenOptions={{ headerShown: false }}>
+      <Stack.Protected guard={usuario !== null}>
+        <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="explore" />
+      </Stack.Protected>
+      <Stack.Protected guard={usuario === null}>
+        <Stack.Screen name="login" />
+        <Stack.Screen name="registro" />
+      </Stack.Protected>
+    </Stack>
+  );
+}
 
 export default function RootLayout() {
+  useEffect(() => {
+    void configurarNotificaciones().catch((error: unknown) => {
+      console.error('No se pudieron configurar las notificaciones locales.', error);
+    });
+  }, []);
+
   return (
-    // Abre (o crea) el archivo ecoreporte.db y ejecuta la migración antes de mostrar las pantallas
     <SQLiteProvider databaseName="ecoreporte.db" onInit={migrarBaseDeDatos}>
-      <Tabs
-        screenOptions={{
-          headerStyle: { backgroundColor: Colores.primario },
-          headerTintColor: '#FFFFFF',
-          tabBarActiveTintColor: Colores.primario,
-          tabBarInactiveTintColor: Colores.textoSuave,
-        }}
-      >
-        <Tabs.Screen
-          name="index"
-          options={{
-            title: 'Reportes',
-            tabBarIcon: () => <Text style={{ fontSize: 20 }}>📋</Text>,
-          }}
-        />
-        <Tabs.Screen
-          name="perfil"
-          options={{
-            title: 'Mi perfil',
-            tabBarIcon: () => <Text style={{ fontSize: 20 }}>👤</Text>,
-          }}
-        />
-      </Tabs>
+      <SesionProvider>
+        <NavegacionRaiz />
+      </SesionProvider>
     </SQLiteProvider>
   );
 }

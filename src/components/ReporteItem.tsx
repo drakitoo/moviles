@@ -1,42 +1,42 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Colores } from '@/constants/colores';
-
-export type Reporte = {
-  id: number;
-  titulo: string;
-  categoria: string;
-  barrio: string;
-  resuelto: number;
-  creado_en: string;
-};
+import { CATEGORIAS, type Reporte } from '@/db/reportes';
+import { formatoCoordenadas } from '@/nativo/ubicacion';
 
 type Props = {
   reporte: Reporte;
   onCambiarEstado: (reporte: Reporte) => void;
-  onEliminar: (id: number) => void;
-};
-
-const iconosCategoria: Record<string, string> = {
-  Basura: '🗑️',
-  Reciclaje: '♻️',
-  Agua: '💧',
-  'Áreas verdes': '🌳',
+  onEliminar: (reporte: Reporte) => void;
 };
 
 export function ReporteItem({ reporte, onCambiarEstado, onEliminar }: Props) {
-  const resuelto = reporte.resuelto === 1;
+  const resuelto = reporte.resuelto;
+  const categoria = CATEGORIAS.find((item) => item.valor === reporte.categoria);
+  const coordenadas =
+    reporte.latitud !== null && reporte.longitud !== null
+      ? formatoCoordenadas(reporte.latitud, reporte.longitud)
+      : null;
 
   return (
     <View style={styles.tarjeta}>
-      <Text style={styles.icono} accessibilityLabel={reporte.categoria}>
-        {iconosCategoria[reporte.categoria] ?? '📍'}
-      </Text>
+      {reporte.foto_uri ? (
+        <Image
+          source={{ uri: reporte.foto_uri }}
+          style={styles.miniatura}
+          accessibilityLabel="Foto del reporte"
+        />
+      ) : (
+        <Text style={styles.icono} accessibilityLabel={categoria?.etiqueta ?? 'Reporte'}>
+          {categoria?.icono ?? '📍'}
+        </Text>
+      )}
       <View style={styles.detalle}>
         <Text style={[styles.titulo, resuelto && styles.tituloResuelto]}>{reporte.titulo}</Text>
         <Text style={styles.subtitulo}>
-          {reporte.categoria} · {reporte.barrio}
+          {categoria?.etiqueta ?? reporte.categoria} · {reporte.barrio}
         </Text>
+        {coordenadas && <Text style={styles.coordenadas}>📍 {coordenadas}</Text>}
       </View>
       <View style={styles.acciones}>
         <Pressable
@@ -50,7 +50,7 @@ export function ReporteItem({ reporte, onCambiarEstado, onEliminar }: Props) {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Eliminar reporte"
-          onPress={() => onEliminar(reporte.id)}
+          onPress={() => onEliminar(reporte)}
           style={({ pressed }) => [styles.boton, styles.botonEliminar, pressed && styles.presionado]}
         >
           <Text style={styles.textoBoton}>×</Text>
@@ -75,6 +75,12 @@ const styles = StyleSheet.create({
   icono: {
     fontSize: 24,
   },
+  miniatura: {
+    width: 56,
+    height: 56,
+    borderRadius: 10,
+    backgroundColor: Colores.borde,
+  },
   detalle: {
     flex: 1,
     gap: 4,
@@ -91,6 +97,10 @@ const styles = StyleSheet.create({
   subtitulo: {
     color: Colores.textoSuave,
     fontSize: 13,
+  },
+  coordenadas: {
+    color: Colores.textoSuave,
+    fontSize: 12,
   },
   acciones: {
     flexDirection: 'row',
